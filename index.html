@@ -70,6 +70,9 @@ button:disabled{opacity:.45}
 .pozycja{border:1px solid var(--linia);border-radius:12px;padding:10px;margin-bottom:8px;background:var(--tlo)}
 .zaznacz{display:flex;gap:12px;align-items:center;min-height:46px;padding:6px 0;margin:0;color:var(--tekst);font-size:1rem;border-bottom:1px solid var(--linia)}
 .zaznacz>span{flex:1;min-width:0;overflow-wrap:anywhere}
+/* v20: kwota do wydania przyklejona nad dolnym menu */
+.pasek{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));z-index:4;margin:0 0 12px;border:1px solid var(--linia);box-shadow:var(--cien)}
+.pasek .maly{display:block;margin:0}
 .kupione>span{text-decoration:line-through;color:var(--szary)}
 .status{display:inline-block;border-radius:99px;padding:2px 10px;font-size:.8rem;font-weight:700;white-space:nowrap}
 .s0{background:var(--blekit)}.s1{background:var(--wanilia)}.s2{background:var(--mieta)}.s3{background:#eeebec}
@@ -136,15 +139,27 @@ const noweId = () => Date.now().toString(36) + Math.random().toString(36).slice(
 const dzis = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
 /* ---------- obliczenia ---------- */
+/* v17: dla "szt" miarą formy jest liczba sztuk (tylko całkowita). */
 function pole(f){
+  if (f.typ === "szt") return Number.isInteger(f.n) && f.n > 0 ? f.n : 0;
   if (f.typ === "okr") return f.d > 0 ? Math.PI * (f.d / 2) ** 2 : 0;
   return f.a > 0 && f.b > 0 ? f.a * f.b : 0;
 }
 function wspolczynnik(bazowa, docelowa){
+  if (!tenSamRodzaj(bazowa, docelowa)) return null;
   const p = pole(bazowa), q = pole(docelowa);
-  return p && q ? q / p : null;
+  return p && q && liczbaTortow(docelowa) ? q / p * liczbaTortow(docelowa) : null;
 }
-const opisFormy = f => f.typ === "okr" ? `⌀ ${fmt(f.d)} cm` : `${fmt(f.a)} × ${fmt(f.b)} cm`;
+/* v17: sztuk nie da się przeliczyć na powierzchnię formy i odwrotnie. */
+/* v18: liczba takich samych tortów (tylko formy; sztuki mają własną liczbę). 0 = błędna. */
+const liczbaTortow = f => f.typ === "szt" ? 1 : f.ile === undefined ? 1 : Number.isInteger(f.ile) && f.ile > 0 ? f.ile : 0;
+const gotowaForma = f => pole(f) > 0 && liczbaTortow(f) > 0;
+const KOSZTY_RAZ = `<p class="maly">Robocizna, pudełko i prąd są liczone raz. Przy kilku tortach wpisz kwoty za wszystkie.</p>`;
+const tenSamRodzaj = (a, b) => (a.typ === "szt") === (b.typ === "szt");
+const FORMY_POWIERZCHNI = [["okr","Okrągła"],["prost","Prostokątna"]];
+const FORMA_SZTUKI = ["szt","Sztuki"];
+const rodzajeDocelowe = baza => baza.typ === "szt" ? [FORMA_SZTUKI] : FORMY_POWIERZCHNI;
+const opisFormy = f => f.typ === "szt" ? `${fmt(f.n)} szt.` : f.typ === "okr" ? `⌀ ${fmt(f.d)} cm` : `${fmt(f.a)} × ${fmt(f.b)} cm`;
 const skladnik = id => db.skladniki.find(s => s.id === id);
 const przepis = id => db.przepisy.find(p => p.id === id);
 const cenaJedn = s => s.opak > 0 ? s.cena / s.opak : 0;
@@ -202,7 +217,7 @@ function zapotrzebowanie(){
 const pusta = () => ({aplikacja:"kalkulator-cukierniczy", format:1, skladniki:[], przepisy:[], zamowienia:[], koszty:kosztyZ(), zakupy:{zamowienia:[], reczne:[], inne:[], kupione:{}}});
 const tekst = t => typeof t === "string" ? t : "";
 const lista = t => Array.isArray(t) ? t.filter(x => x && typeof x === "object") : [];
-const forma = f => ({typ: f && f.typ === "prost" ? "prost" : "okr", d: nieujemna(f?.d), a: nieujemna(f?.a), b: nieujemna(f?.b)});
+const forma = f => ({typ: f && (f.typ === "prost" || f.typ === "szt") ? f.typ : "okr", d: nieujemna(f?.d), a: nieujemna(f?.a), b: nieujemna(f?.b), n: nieujemna(f?.n), ile: f?.ile === undefined ? 1 : nieujemna(f.ile)});
 const idLub = t => tekst(t) || noweId();
 const kosztyZ = k => ({robocizna:nieujemna(k?.robocizna), opakowanie:nieujemna(k?.opakowanie), prad:nieujemna(k?.prad), marza:nieujemna(k?.marza)});
 
@@ -214,6 +229,7 @@ function normalizuj(o){
   w.przepisy = lista(o.przepisy).map(p => ({id:idLub(p.id), nazwa:tekst(p.nazwa), baza:forma(p.baza), cel:forma(p.cel),
     pozycje: lista(p.pozycje).map(x => ({skladnikId:tekst(x.skladnikId), ilosc:nieujemna(x.ilosc)})),
     koszty: kosztyZ(p.koszty)}));
+  w.przepisy.forEach(p => { if (!tenSamRodzaj(p.baza, p.cel)) p.cel = {...p.baza}; });
   /* v16: starsze dane miały koszty przy przepisie; bierzemy pierwsze wypełnione. */
   w.koszty = kosztyZ(o.koszty || w.przepisy.find(p => Object.values(p.koszty).some(Boolean))?.koszty);
   w.zamowienia = lista(o.zamowienia).map(z => ({id:idLub(z.id), klient:tekst(z.klient), telefon:tekst(z.telefon), data:tekst(z.data), godzina:tekst(z.godzina),
@@ -262,11 +278,15 @@ const $ = s => document.querySelector(s);
 const opcje = (pary, wybrana) => pary.map(([w, t]) => `<option value="${esc(w)}"${w === wybrana ? " selected" : ""}>${esc(t)}</option>`).join("");
 const opcjeSkladnikow = wybrany => opcje([...db.skladniki].sort((a, b) => a.nazwa.localeCompare(b.nazwa, "pl")).map(s => [s.id, `${s.nazwa} (${s.jedn})`]), wybrany);
 const poleLiczby = (etykieta, atrybuty, wartosc) => `<label>${etykieta}<input inputmode="decimal" autocomplete="off" ${atrybuty} value="${esc(wPole(wartosc))}"></label>`;
-function polaFormy(f, przedrostek, tytul){
-  const wymiary = f.typ === "okr"
+const poleSztuk = (etykieta, atrybuty, wartosc) => poleLiczby(etykieta, atrybuty, wartosc).replace('inputmode="decimal"', 'inputmode="numeric"');
+function polaFormy(f, przedrostek, tytul, rodzaje){
+  const wymiary = f.typ === "szt"
+    ? poleSztuk("Liczba sztuk", `data-pole="${przedrostek}.n"`, f.n)
+    : f.typ === "okr"
     ? poleLiczby("Średnica (cm)", `data-pole="${przedrostek}.d"`, f.d)
     : `<div class="rzad"><div class="rosnie">${poleLiczby("Bok a (cm)", `data-pole="${przedrostek}.a"`, f.a)}</div><div class="rosnie">${poleLiczby("Bok b (cm)", `data-pole="${przedrostek}.b"`, f.b)}</div></div>`;
-  return `<div><label>${tytul}<select data-pole="${przedrostek}.typ">${opcje([["okr","Okrągła"],["prost","Prostokątna"]], f.typ)}</select></label>${wymiary}</div>`;
+  const ile = f.typ === "szt" ? "" : poleSztuk("Ile tortów", `data-pole="${przedrostek}.ile"`, f.ile ?? 1);
+  return `<div><label>${tytul}<select data-pole="${przedrostek}.typ">${opcje(rodzaje, f.typ)}</select></label>${wymiary}${ile}</div>`;
 }
 
 /* ---------- widoki ---------- */
@@ -297,7 +317,7 @@ const WIDOKI = {
         <div class="miedzy wynik"></div></div>`; }).join("");
       return `<section class="tort" data-przepis="${esc(p.id)}">${kilka ? `<h3 class="lamie">${esc(nazwaPrzepisu(p))}</h3>` : ""}
       <div class="karta"><p class="lamie">Forma bazowa z przepisu: <b>${pole(p.baza) ? opisFormy(p.baza) : "brak wymiarów"}</b></p>
-        ${polaFormy(p.cel, "cel", "Forma docelowa")}
+        ${polaFormy(p.cel, "cel", p.baza.typ === "szt" ? "Ile zrobić" : "Forma docelowa", rodzajeDocelowe(p.baza))}
         <div class="suma wspolczynnik"></div></div>
       <div class="karta"><h3>Przeliczone składniki</h3>${pozycje || `<p class="maly">Ten przepis nie ma jeszcze składników.</p>`}
         <button data-akcja="edytujPrzepis" data-id="${esc(p.id)}"><svg class="olowek" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="t" d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/><path d="M13.5 7l3.5 3.5"/></svg>Edytuj przepis</button>
@@ -334,7 +354,7 @@ const WIDOKI = {
     const karty = widoczne.map(z => {
       const data = z.data ? z.data.split("-").reverse().join(".") : "brak daty";
       const poTerminie = z.data && z.data < dzis() && z.status !== "Wydane";
-      const torty = z.torty.map(t => { const p = przepis(t.przepisId); return p ? `${esc(nazwaPrzepisu(p))}, forma ${opisFormy(t.forma)}` : ""; }).filter(Boolean);
+      const torty = z.torty.map(t => { const p = przepis(t.przepisId); return p ? `${esc(nazwaPrzepisu(p))}, ${t.forma.typ === "szt" ? "" : liczbaTortow(t.forma) > 1 ? `tortów: ${liczbaTortow(t.forma)}, forma ` : "forma "}${opisFormy(t.forma)}` : ""; }).filter(Boolean);
       return `<div class="karta"><div class="miedzy"><h3 class="lamie">${esc(z.klient)}</h3><span class="status s${STATUSY.indexOf(z.status)}">${z.status}</span></div>
         <p><b>${esc(data)} ${esc(z.godzina)}</b>${poTerminie ? ` <span class="status s1">po terminie</span>` : ""}</p>
         ${z.telefon ? `<p><a href="tel:${esc(z.telefon.replace(/[^\d+]/g, ""))}">📞 ${esc(z.telefon)}</a></p>` : ""}
@@ -359,19 +379,23 @@ const WIDOKI = {
         <span>${esc(z.klient)} <span class="maly">${esc(z.data.split("-").reverse().join("."))} · ${esc(przepisyZamowienia(z) || "bez przepisu")}</span></span></label>`).join("");
     const reczne = db.zakupy.reczne.map(r => { const s = skladnik(r.skladnikId); return s ? `<div class="zaznacz"><span>${esc(s.nazwa)}: ${fmt(r.ilosc)} ${s.jedn}</span>
       <button class="usun" data-akcja="usunReczne" data-id="${esc(r.id)}" aria-label="Usuń">✕</button></div>` : ""; }).join("");
+    /* v19: odhaczone nie wchodzą do kwoty w sklepie; wycena zamówień liczy surowce bez zmian. */
+    let razem = 0, odhaczone = 0;
     const wynik = pozycje.map(x => {
       const kupione = db.zakupy.kupione[x.s.id] === x.ile.toFixed(3);
-      return `<label class="zaznacz${kupione ? " kupione" : ""}"><input type="checkbox" data-kupione="${esc(x.s.id)}" data-ile="${x.ile.toFixed(3)}"${kupione ? " checked" : ""}>
-        <span><b>${esc(x.s.nazwa)}</b>: ${fmt(x.ile, 1)} ${x.s.jedn}<br><span class="maly">${x.opakowan ? `${x.opakowan} × opak. ${fmt(x.s.opak)} ${x.s.jedn} = ${zl(x.koszt)}` : "brak wielkości opakowania"}</span></span></label>`;
-    }).join("");
-    const inne = db.zakupy.inne.map(r => `<div class="zaznacz${r.kupione ? " kupione" : ""}"><input type="checkbox" data-inne="${esc(r.id)}" aria-label="Kupione"${r.kupione ? " checked" : ""}>
-      <span>${esc(r.nazwa)}</span><button class="usun" data-akcja="usunInne" data-id="${esc(r.id)}" aria-label="Usuń">✕</button></div>`).join("");
+      razem += x.koszt;
+      if (kupione) odhaczone += x.koszt;
+      return {kupione, html:`<label class="zaznacz${kupione ? " kupione" : ""}"><input type="checkbox" data-kupione="${esc(x.s.id)}" data-ile="${x.ile.toFixed(3)}"${kupione ? " checked" : ""}>
+        <span><b>${esc(x.s.nazwa)}</b>: ${fmt(x.ile, 1)} ${x.s.jedn}<br><span class="maly">${x.opakowan ? `${x.opakowan} × opak. ${fmt(x.s.opak)} ${x.s.jedn} = ${zl(x.koszt)}` : "brak wielkości opakowania"}</span></span></label>`};
+    });
+    const inne = db.zakupy.inne.map(r => ({kupione:r.kupione, html:`<div class="zaznacz${r.kupione ? " kupione" : ""}"><input type="checkbox" data-inne="${esc(r.id)}" aria-label="Kupione"${r.kupione ? " checked" : ""}>
+      <span>${esc(r.nazwa)}</span><button class="usun" data-akcja="usunInne" data-id="${esc(r.id)}" aria-label="Usuń">✕</button></div>`}));
+    const lista = [...wynik, ...inne].sort((a, b) => a.kupione - b.kupione).map(x => x.html).join("");
     return `<h2>Lista zakupów</h2><div class="kolumny"><div>
       <div class="karta"><h3>Do kupienia</h3>
-        ${pominiete.length ? `<p class="ostrzezenie">Nie policzono (brak przepisu lub wymiarów formy): ${pominiete.map(z => esc(z.klient)).join(", ")}</p>` : ""}
-        ${wynik + inne || `<p class="pusto">Zaznacz zamówienia albo dodaj coś ręcznie.</p>`}
-        ${pozycje.length ? `<div class="suma miedzy"><span>Koszt pełnych opakowań</span><b>${zl(pozycje.reduce((a, x) => a + x.koszt, 0))}</b></div>
-        <p class="maly">Lista nie odejmuje tego, co już masz w domu.</p>` : ""}</div>
+        ${pominiete.length ? `<p class="ostrzezenie">Nie policzono (brak przepisu, wymiarów formy lub liczby sztuk): ${pominiete.map(z => esc(z.klient)).join(", ")}</p>` : ""}
+        ${lista || `<p class="pusto">Zaznacz zamówienia albo dodaj coś ręcznie.</p>`}
+        ${pozycje.length ? `<p class="maly">Kwoty za pełne opakowania. Odhacz to, co już kupione albo masz w domu. Wycena zamówień się nie zmienia.</p>` : ""}</div>
     </div><div>
       <div class="karta"><h3>Z zamówień</h3>${zamowienia || `<p class="maly">Brak niewydanych zamówień.</p>`}</div>
       <div class="karta"><h3>Dodaj ręcznie</h3>
@@ -379,7 +403,8 @@ const WIDOKI = {
         ${poleLiczby("Ilość (g / ml / szt)", `id="recznaIlosc"`, 0)}<button data-akcja="dodajReczne">Dodaj składnik</button>${reczne}<hr>` : ""}
         <label>Inna pozycja (spoza bazy)<input id="innaNazwa"></label><button data-akcja="dodajInne">Dodaj pozycję</button></div>
       <button class="usun" data-akcja="wyczyscZakupy">Wyczyść listę</button>
-    </div></div>`;
+    </div></div>
+    ${pozycje.length ? `<div class="suma pasek miedzy"><span>Do wydania w sklepie${odhaczone ? `<span class="maly">Cała lista: ${zl(razem)}, odhaczone: ${zl(odhaczone)}</span>` : ""}</span><b>${zl(razem - odhaczone)}</b></div>` : ""}`;
   },
 
   dane(){
@@ -406,20 +431,20 @@ function przelicz(){
   document.querySelectorAll("#widok section.tort").forEach(el => {
     const p = przepis(el.dataset.przepis), k = wspolczynnik(p.baza, p.cel), jest = k !== null;
     const w_ = x => el.querySelector(x);
-    w_(".wspolczynnik").innerHTML = jest ? `Współczynnik przeliczenia: <b>× ${fmt(k, 3)}</b> <span class="maly">(${fmt(pole(p.baza), 0)} → ${fmt(pole(p.cel), 0)} cm²)</span>` : "Podaj wymiary obu form.";
+    w_(".wspolczynnik").innerHTML = jest ? `Współczynnik przeliczenia: <b>× ${fmt(k, 3)}</b> <span class="maly">(${fmt(pole(p.baza), 0)} → ${fmt(pole(p.cel), 0)} ${p.baza.typ === "szt" ? "szt." : "cm²"}${liczbaTortow(p.cel) > 1 ? `, tortów: ${liczbaTortow(p.cel)}` : ""})</span>` : p.baza.typ === "szt" ? "Podaj liczbę sztuk w przepisie i docelową (liczby całkowite)." : pole(p.baza) && pole(p.cel) ? "Podaj liczbę tortów (całkowitą, większą od zera)." : "Podaj wymiary obu form.";
     el.querySelectorAll(".wynik").forEach((miejsce, i) => {
       const x = p.pozycje[i], s = skladnik(x.skladnikId);
-      miejsce.innerHTML = jest && s ? `<span>Na formę docelową: <b>${fmt(x.ilosc * k, 1)} ${s.jedn}</b></span><b>${zl(x.ilosc * k * cenaJedn(s))}</b>` : "";
+      miejsce.innerHTML = jest && s ? `<span>${p.baza.typ === "szt" ? "Na docelową liczbę sztuk" : liczbaTortow(p.cel) > 1 ? "Na wszystkie torty" : "Na formę docelową"}: <b>${fmt(x.ilosc * k, 1)} ${s.jedn}</b></span><b>${zl(x.ilosc * k * cenaJedn(s))}</b>` : "";
     });
     w_(".surowce").textContent = jest ? zl(kosztSurowcow(p, k)) : "—";
   });
   const w = wycenaCalosci(przepisy, db.koszty);
-  const brak = kilka ? "Łączna wycena pojawi się po podaniu wymiarów form we wszystkich wybranych przepisach." : "Wycena pojawi się po podaniu wymiarów form.";
+  const brak = kilka ? "Łączna wycena pojawi się po podaniu wymiarów form lub liczby sztuk we wszystkich wybranych przepisach." : "Wycena pojawi się po podaniu wymiarów form lub liczby sztuk.";
   $("#wycena").innerHTML = w ? `<div class="suma">${kilka ? `<div class="miedzy"><span>Koszt surowców</span><b>${zl(w.surowce)}</b></div>` : ""}<div class="miedzy"><span>Koszty razem</span><b>${zl(w.koszty)}</b></div><div class="miedzy"><span>Marża</span><b>${zl(w.marza)}</b></div></div>
-    <div class="cena">${kilka ? "Cena łącznie" : "Cena tortu"}<b>${zl(w.cena)}</b></div>` : `<p class="ostrzezenie">${brak}</p>`;
+    <div class="cena">${kilka ? "Cena łącznie" : przepisy[0].baza.typ === "szt" || liczbaTortow(przepisy[0].cel) > 1 ? "Cena" : "Cena tortu"}<b>${zl(w.cena)}</b></div>${przepisy.some(p => liczbaTortow(p.cel) > 1) ? KOSZTY_RAZ : ""}` : `<p class="ostrzezenie">${brak}</p>`;
   if (!kilka) return;
   const skladniki = w ? polaczSkladniki(przepisy.map(p => [p, wspolczynnik(p.baza, p.cel)])) : [];
-  $("#razem").innerHTML = `<h3>Składniki łącznie (przepisy: ${przepisy.length})</h3>${w ? skladniki.map(x => `<div class="miedzy"><span class="lamie">${esc(x.s.nazwa)}: <b>${fmt(x.ile, 1)} ${x.s.jedn}</b></span><b>${zl(x.ile * cenaJedn(x.s))}</b></div>`).join("") : `<p class="maly">Podaj wymiary wszystkich form.</p>`}`;
+  $("#razem").innerHTML = `<h3>Składniki łącznie (przepisy: ${przepisy.length})</h3>${w ? skladniki.map(x => `<div class="miedzy"><span class="lamie">${esc(x.s.nazwa)}: <b>${fmt(x.ile, 1)} ${x.s.jedn}</b></span><b>${zl(x.ile * cenaJedn(x.s))}</b></div>`).join("") : `<p class="maly">Podaj wymiary wszystkich form lub liczby sztuk.</p>`}`;
 }
 
 /* ---------- okno formularza ---------- */
@@ -459,7 +484,7 @@ function formularzZamowienia(z, wstep){
     <div class="siatka dwie">${poleLiczby("Kwota (zł)", `name="kwota"`, d.kwota)}${poleLiczby("Zaliczka (zł)", `name="zaliczka"`, d.zaliczka)}</div>
     <label>Status<select name="status">${opcje(STATUSY.map(s => [s, s]), d.status)}</select></label>
     <h3>Przepisy (potrzebne do listy zakupów)</h3>
-    ${db.przepisy.length ? `<p class="maly">Zaznacz jeden lub kilka i podaj formę dla każdego.</p>${[...db.przepisy].sort((a, b) => a.nazwa.localeCompare(b.nazwa, "pl")).map(p => wierszZamowienia(p, d.torty.find(t => t.przepisId === p.id))).join("")}
+    ${db.przepisy.length ? `<p class="maly">Zaznacz jeden lub kilka i podaj formę albo liczbę sztuk dla każdego.</p>${[...db.przepisy].sort((a, b) => a.nazwa.localeCompare(b.nazwa, "pl")).map(p => wierszZamowienia(p, d.torty.find(t => t.przepisId === p.id))).join("")}
     <div id="kosztyZamowienia"><h3>Koszty całego zamówienia</h3><div class="siatka dwie">
       ${[["robocizna","Robocizna (zł)"],["opakowanie","Pudełko / podkład (zł)"],["prad","Prąd (zł)"],["marza","Marża (%)"]].map(([k, etykieta]) => poleLiczby(etykieta, `data-koszt="${k}"`, d.koszty[k])).join("")}</div></div>
     <div class="suma" id="wycenaZamowienia"></div>` : `<p class="maly">Nie ma jeszcze przepisów.</p>`}`,
@@ -470,8 +495,8 @@ function formularzZamowienia(z, wstep){
     for (const [n, nazwa] of [["kwota","Kwota"],["zaliczka","Zaliczka"]])
       if (f[n].value.trim() && !(liczba(f[n].value) >= 0)) return nazwa + " musi być liczbą.";
     const torty = tortyZFormularza();
-    const bezFormy = torty.find(t => !pole(t.forma));
-    if (bezFormy) return `Podaj wymiary formy dla przepisu „${nazwaPrzepisu(przepis(bezFormy.przepisId))}”.`;
+    const bezFormy = torty.find(t => !gotowaForma(t.forma));
+    if (bezFormy) return `Podaj ${bezFormy.forma.typ === "szt" ? "liczbę sztuk (całkowitą)" : pole(bezFormy.forma) ? "liczbę tortów (całkowitą)" : "wymiary formy"} dla przepisu „${nazwaPrzepisu(przepis(bezFormy.przepisId))}”.`;
     /* v15: przy edycji przepisy zostają w dotychczasowej kolejności */
     const miejsce = t => { const i = d.torty.findIndex(x => x.przepisId === t.przepisId); return i < 0 ? d.torty.length : i; };
     torty.sort((a, b) => miejsce(a) - miejsce(b));
@@ -485,24 +510,29 @@ function formularzZamowienia(z, wstep){
 }
 /* v15: jeden wiersz na przepis z bazy; wymiary widać dopiero po zaznaczeniu. */
 function wierszZamowienia(p, t){
-  const f = t ? t.forma : p.cel;
+  /* v17: po zmianie sposobu liczenia w przepisie stare dane zamówienia nie pasują; pola zostają puste. */
+  const f = !t ? p.cel : tenSamRodzaj(p.baza, t.forma) ? t.forma : forma({typ:p.baza.typ});
   const poleWymiaru = (etykieta, k) => poleLiczby(etykieta, `data-wymiar="${k}"`, f[k]);
   return `<div class="tortZamowienia" data-id="${esc(p.id)}">
     <label class="zaznacz"><input type="checkbox" class="zWybor"${t ? " checked" : ""}><span>${esc(nazwaPrzepisu(p))}</span></label>
-    <div class="pozycja zForma"><label>Forma tortu<select class="zTyp">${opcje([["okr","Okrągła"],["prost","Prostokątna"]], f.typ)}</select></label>
+    <div class="pozycja zForma"><label>${f.typ === "szt" ? "Liczone na" : "Forma tortu"}<select class="zTyp">${opcje(rodzajeDocelowe(p.baza), f.typ)}</select></label>
       <div class="zOkr">${poleWymiaru("Średnica (cm)", "d")}</div>
-      <div class="zProst siatka dwie">${poleWymiaru("Bok a (cm)", "a")}${poleWymiaru("Bok b (cm)", "b")}</div></div></div>`;
+      <div class="zProst siatka dwie">${poleWymiaru("Bok a (cm)", "a")}${poleWymiaru("Bok b (cm)", "b")}</div>
+      <div class="zIle">${poleSztuk("Ile tortów", `data-wymiar="ile"`, t ? f.ile ?? 1 : 1)}</div>
+      <div class="zSzt">${poleSztuk("Liczba sztuk", `data-wymiar="n"`, f.n)}</div></div></div>`;
 }
 function przelaczTort(el){
-  const w = el.querySelector(".zWybor").checked, okr = el.querySelector(".zTyp").value === "okr";
+  const w = el.querySelector(".zWybor").checked, typ = el.querySelector(".zTyp").value;
   el.querySelector(".zForma").hidden = !w;
-  el.querySelector(".zOkr").style.display = okr ? "" : "none";
-  el.querySelector(".zProst").style.display = okr ? "none" : "";
+  el.querySelector(".zOkr").style.display = typ === "okr" ? "" : "none";
+  el.querySelector(".zProst").style.display = typ === "prost" ? "" : "none";
+  el.querySelector(".zIle").style.display = typ === "szt" ? "none" : "";
+  el.querySelector(".zSzt").style.display = typ === "szt" ? "" : "none";
 }
 function tortyZFormularza(){
   return [...document.querySelectorAll("#okno .tortZamowienia")].filter(el => el.querySelector(".zWybor").checked).map(el => {
     const wymiar = k => el.querySelector(`[data-wymiar=${k}]`).value;
-    return {przepisId:el.dataset.id, forma:forma({typ:el.querySelector(".zTyp").value, d:wymiar("d"), a:wymiar("a"), b:wymiar("b")})};
+    return {przepisId:el.dataset.id, forma:forma({typ:el.querySelector(".zTyp").value, d:wymiar("d"), a:wymiar("a"), b:wymiar("b"), n:wymiar("n"), ile:wymiar("ile")})};
   });
 }
 const kosztyZFormularza = () => kosztyZ(Object.fromEntries([...document.querySelectorAll("#okno [data-koszt]")].map(i => [i.dataset.koszt, i.value])));
@@ -513,12 +543,14 @@ function przeliczZamowienie(){
   const jest = tortyZFormularza().length > 0, w = wycenaZFormularza();
   el.hidden = $("#kosztyZamowienia").hidden = !jest;
   el.innerHTML = w ? `<div class="miedzy"><span>Surowce</span><b>${zl(w.surowce)}</b></div><div class="miedzy"><span>Wycena zamówienia</span><b>${zl(w.cena)}</b></div>
-    <button type="button" data-akcja="wstawKwote">Wstaw wycenę jako kwotę</button>` : "Podaj wymiary form, aby zobaczyć wycenę.";
+    ${tortyZFormularza().some(t => liczbaTortow(t.forma) > 1) ? KOSZTY_RAZ : ""}
+    <button type="button" data-akcja="wstawKwote">Wstaw wycenę jako kwotę</button>` : "Podaj wymiary form lub liczbę sztuk, aby zobaczyć wycenę.";
 }
 function przelaczForme(){
-  const okr = $("#okno [name=typ]").value === "okr";
-  $("#formaOkr").style.display = okr ? "" : "none";
-  $("#formaProst").style.display = okr ? "none" : "";
+  const typ = $("#okno [name=typ]").value;
+  $("#formaOkr").style.display = typ === "okr" ? "" : "none";
+  $("#formaProst").style.display = typ === "prost" ? "" : "none";
+  $("#formaSzt").style.display = typ === "szt" ? "" : "none";
 }
 
 function wierszPrzepisu(x){
@@ -533,30 +565,32 @@ function formularzPrzepisu(p){
   const f0 = d.baza;
   otworz(p ? "Edytuj przepis" : "Nowy przepis", `
     <label>Nazwa przepisu<input name="nazwa" value="${esc(d.nazwa)}" placeholder="np. Biszkopt"></label>
-    <label>Forma bazowa<select name="typ">${opcje([["okr","Okrągła"],["prost","Prostokątna"]], f0.typ)}</select></label>
+    <label>Forma bazowa<select name="typ">${opcje([...FORMY_POWIERZCHNI, FORMA_SZTUKI], f0.typ)}</select></label>
     <div id="formaOkr">${poleLiczby("Średnica (cm)", `name="d"`, f0.d)}</div>
     <div id="formaProst" class="siatka dwie">${poleLiczby("Bok a (cm)", `name="a"`, f0.a)}${poleLiczby("Bok b (cm)", `name="b"`, f0.b)}</div>
-    <h3>Składniki na formę bazową</h3>
+    <div id="formaSzt">${poleSztuk("Liczba sztuk z przepisu", `name="n"`, f0.n)}</div>
+    <h3>Składniki na formę bazową lub podaną liczbę sztuk</h3>
     <div id="wiersze">${d.pozycje.map(wierszPrzepisu).join("")}</div>
     ${db.skladniki.length ? `<p><button type="button" data-akcja="dodajWiersz">+ Dodaj składnik</button></p>` : `<p class="ostrzezenie">Nie ma składników w bazie. Dodaj je w zakładce „Składniki”, potem uzupełnij przepis.</p>`}`,
   f => {
     const nazwa = f.nazwa.value.trim();
     if (!nazwa) return "Podaj nazwę przepisu.";
-    const baza = forma({typ:f.typ.value, d:f.d.value, a:f.a.value, b:f.b.value});
-    if (!pole(baza)) return "Podaj wymiary formy bazowej.";
+    const baza = forma({typ:f.typ.value, d:f.d.value, a:f.a.value, b:f.b.value, n:f.n.value});
+    if (!pole(baza)) return baza.typ === "szt" ? "Podaj liczbę sztuk z przepisu (całkowitą, większą od zera)." : "Podaj wymiary formy bazowej.";
     const pozycje = [...document.querySelectorAll("#wiersze .pozycja")].map(w => ({skladnikId:w.querySelector(".wSkladnik").value, ilosc:liczba(w.querySelector(".wIlosc").value)}));
     if (pozycje.some(x => !x.skladnikId)) return "Wybierz składnik w każdym wierszu albo usuń pusty wiersz.";
     if (pozycje.some(x => !(x.ilosc > 0))) return "Ilość każdego składnika musi być większa od zera.";
     if (p){
       Object.assign(p, {nazwa, baza, pozycje});
-      if (!pole(p.cel)) p.cel = {...baza};
+      if (!pole(p.cel) || !tenSamRodzaj(baza, p.cel)) p.cel = {...baza};
       if (!wybrane.includes(p.id) && wybrane.length <= 1) wybrane = [p.id];
     } else {
       const nowy = {id:noweId(), nazwa, baza, cel:{...baza}, pozycje, koszty:{robocizna:0, opakowanie:0, prad:0, marza:0}};
       db.przepisy.push(nowy);
       if (zakladka === "kalkulator") wybrane.push(nowy.id); else wybrane = [nowy.id];
     }
-    komunikat("Zapisano przepis.");
+    const doPoprawy = p ? db.zamowienia.filter(z => z.status !== "Wydane" && z.torty.some(t => t.przepisId === p.id && !tenSamRodzaj(baza, t.forma))).length : 0;
+    komunikat(doPoprawy ? `Zapisano przepis. Popraw w zamówieniach formę lub liczbę sztuk (zamówienia: ${doPoprawy}).` : "Zapisano przepis.");
   });
   przelaczForme();
 }
@@ -642,7 +676,7 @@ const AKCJE = {
   usunWiersz(el){ el.closest(".pozycja").remove(); },
   zamowZPrzepisu(){
     const przepisy = wybranePrzepisy(), w = wycenaCalosci(przepisy, db.koszty);
-    if (!w) return komunikat("Najpierw podaj wymiary form.");
+    if (!w) return komunikat("Najpierw podaj wymiary form lub liczbę sztuk.");
     formularzZamowienia(null, {koszty:db.koszty, torty:przepisy.map(p => ({przepisId:p.id, forma:{...p.cel}})), kwota:Math.round(w.cena * 100) / 100, opis:przepisy.map(nazwaPrzepisu).join(" + ")});
   },
   wstawKwote(){
